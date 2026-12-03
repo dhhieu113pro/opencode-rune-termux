@@ -1,0 +1,54 @@
+name: Termux repack
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: 'Rune version label (dev or a pinned tag)'
+        required: false
+        default: dev
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  repack:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install tools
+        run: sudo apt-get update && sudo apt-get install -y patchelf xz-utils
+
+      - name: Download official AppImage
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          curl -fL --retry 2 -o "$RUNNER_TEMP/rune-appimage" \
+            "https://anoma.ly/release/opencode/desktop-rune/${VERSION}/linux-arm64-appimage"
+          chmod +x "$RUNNER_TEMP/rune-appimage"
+
+      - name: Repack for Termux
+        env:
+          VERSION: ${{ inputs.version }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          bash scripts/termux-repack.sh "$RUNNER_TEMP/rune-appimage" "$RUNNER_TEMP/out" "$VERSION"
+
+      - name: Upload bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: opencode-rune-termux-${{ inputs.version }}
+          path: ${{ runner.temp }}/out/*.tar.xz
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          VERSION: ${{ inputs.version }}
+        run: |
+          ASSET=$(ls "$RUNNER_TEMP"/out/*.tar.xz)
+          gh release create "termux-${VERSION}-${GITHUB_RUN_NUMBER}" "$ASSET" \
+            --title "OpenCode Rune for Termux (${VERSION})" \
+            --notes "Repackaged from the official ${VERSION} linux-arm64 AppImage. See the bundle README for the Termux packages and launcher usage."
